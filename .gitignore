@@ -1,0 +1,11 @@
+# raw dataset (download with scripts/download_data.ps1 / .sh)
+data/
+# MapReduce build output and Hadoop client jars copied from the container
+mapreduce/build/
+mapreduce/lib/
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/

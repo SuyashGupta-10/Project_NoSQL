@@ -1,0 +1,78 @@
+# Infrastructure for the multi-pipeline ETL tool.
+#
+#   postgres         - relational reporting store (final aggregated results + run metadata)
+#   mongodb          - execution engine for the "mongodb" pipeline
+#   namenode/datanode/resourcemanager/nodemanager
+#                    - a small Hadoop 3.3.6 cluster (HDFS + YARN) for the "mapreduce" pipeline
+#
+# Pig and Hive (Phase 2) will be added as extra services that reuse the same Hadoop cluster.
+#
+# Start:  docker compose up -d
+# Stop:   docker compose down          (add -v to also wipe the database volumes)
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: logetl-postgres
+    environment:
+      POSTGRES_USER: logetl
+      POSTGRES_PASSWORD: logetl
+      POSTGRES_DB: logetl
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # schema.sql is applied automatically on first start (the controller also applies it idempotently)
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U logetl -d logetl"]
+      interval: 5s
+      retries: 20
+
+  mongodb:
+    image: mongo:7
+    container_name: logetl-mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodata:/data/db
+    command: ["mongod", "--wiredTigerCacheSizeGB", "2"]
+
+  namenode:
+    image: apache/hadoop:3
+    container_name: logetl-namenode
+    hostname: namenode
+    command: ["hdfs", "namenode"]
+    ports:
+      - "9870:9870"   # HDFS web UI
+    env_file: ./hadoop/hadoop.env
+    environment:
+      ENSURE_NAMENODE_DIR: "/tmp/hadoop-root/dfs/name"
+    volumes:
+      # compiled MapReduce jar (built by mapreduce/build.ps1) is visible inside the cluster at /jobs
+      - ./mapreduce/build:/jobs
+
+  datanode:
+    image: apache/hadoop:3
+    container_name: logetl-datanode
+    command: ["hdfs", "datanode"]
+    env_file: ./hadoop/hadoop.env
+
+  resourcemanager:
+    image: apache/hadoop:3
+    container_name: logetl-resourcemanager
+    hostname: resourcemanager
+    command: ["yarn", "resourcemanager"]
+    ports:
+      - "8088:8088"   # YARN web UI
+    env_file: ./hadoop/hadoop.env
+
+  nodemanager:
+    image: apache/hadoop:3
+    container_name: logetl-nodemanager
+    command: ["yarn", "nodemanager"]
+    env_file: ./hadoop/hadoop.env
+
+volumes:
+  pgdata:
+  mongodata:

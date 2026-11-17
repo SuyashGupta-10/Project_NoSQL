@@ -1,0 +1,5 @@
+# Keep LF everywhere (shell scripts, Hadoop env file, SQL)
+* text=auto eol=lf
+*.ps1 text eol=crlf
+# The edge-case fixture must stay byte-exact: no CRLF conversion, latin-1 bytes, no final newline
+*.log binary
