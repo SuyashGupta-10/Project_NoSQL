@@ -14,6 +14,9 @@ and batch statistics, and a report module prints them.
 | Pig (Pig Latin on YARN) | Pushkar Yadav (BT2024153) | `pig/`, `logetl/pipelines/pig.py` |
 | Hive (HiveQL on HiveServer2) | Vishal Sriram (BT2024036) | `hive/`, `logetl/pipelines/hive.py` |
 
+**Video presentation and final deliverables (OneDrive):**
+[nosql_video folder](https://iiitbac-my.sharepoint.com/personal/vishal_sriram_iiitb_ac_in/_layouts/15/onedrive.aspx?id=%2Fpersonal%2Fvishal%5Fsriram%5Fiiitb%5Fac%5Fin%2FDocuments%2Fnosql%5Fvideo&viewid=b7366967%2Daa79%2D47da%2Da718%2D1863b62e9ea2&ga=1)
+
 **Submission:** [deliverables/](deliverables/), which holds the compact report
 ([Report.pdf](deliverables/Report.pdf)), sample outputs, the video guide, and a map of every required item.
 
