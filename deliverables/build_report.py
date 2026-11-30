@@ -31,6 +31,8 @@ REPO = "https://github.com/SuyashGupta-10/Project_NoSQL"
 VIDEO = ("https://iiitbac-my.sharepoint.com/personal/vishal_sriram_iiitb_ac_in/_layouts/15/onedrive.aspx"
          "?id=%2Fpersonal%2Fvishal%5Fsriram%5Fiiitb%5Fac%5Fin%2FDocuments%2Fnosql%5Fvideo"
          "&viewid=b7366967%2Daa79%2D47da%2Da718%2D1863b62e9ea2&ga=1")
+ZIP = ("https://iiitbac-my.sharepoint.com/:f:/r/personal/suyash_gupta_iiitb_ac_in/Documents/"
+       "DAS839_NoSQL_Final_Submission?d=w392b5c63e1334bffb12f7483ad5a988c&csf=1&web=1&e=cdsuRD")
 
 TEAM = [
     ("Suyash Gupta", "BT2024117", "MongoDB pipeline; shared framework (controller, spec, PostgreSQL schema, reporting)"),
@@ -79,6 +81,15 @@ def table(rows, widths, header=True, font=8.2):
         st += [("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e3eaf2"))]
     t.setStyle(TableStyle(st))
     return t
+
+
+def cover_link(label, name, url):
+    """A labelled clickable link plus the full URL in small type (so it also works on paper)."""
+    u = url.replace("&", "&amp;")
+    return [p(f"{label}: <link href='{u}' color='blue'>{name}</link>", CAP),
+            p(f"<link href='{u}' color='blue'>{u}</link>",
+              ParagraphStyle("url", parent=CAP, fontSize=6.5, leading=8, wordWrap="CJK")),
+            Spacer(1, 0.25 * cm)]
 
 
 def code(text):
@@ -150,11 +161,8 @@ def build():
               table([["Member", "Roll number", "Responsibility"]] + [list(t) for t in TEAM],
                     [3.6 * cm, 2.6 * cm, 11.2 * cm], font=9),
               Spacer(1, 0.6 * cm),
-              p(f"Video presentation and final deliverables (OneDrive): "
-                f"<link href='{VIDEO.replace('&', '&amp;')}' color='blue'>nosql_video folder</link>", CAP),
-              p(f"<link href='{VIDEO.replace('&', '&amp;')}' color='blue'>{VIDEO.replace('&', '&amp;')}</link>",
-                ParagraphStyle("url", parent=CAP, fontSize=6.5, leading=8, wordWrap="CJK")),
-              Spacer(1, 0.25 * cm),
+              *cover_link("Video presentation (OneDrive)", "nosql_video folder", VIDEO),
+              *cover_link("Final deliverables ZIP (OneDrive)", "DAS839_NoSQL_Final_Submission", ZIP),
               p(f"Git repository: <link href='{REPO}' color='blue'>{REPO}</link>", CAP),
               Spacer(1, 0.6 * cm),
               p("The tool reads the official NASA Kennedy Space Center HTTP logs (July and August 1995), "
