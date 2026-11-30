@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<!-- Hadoop client config used by HiveServer2: the same HDFS as the cluster (hadoop/hadoop.env). -->
+<configuration>
+  <property><name>fs.defaultFS</name><value>hdfs://namenode</value></property>
+</configuration>

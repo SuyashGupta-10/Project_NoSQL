@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<!-- Hadoop client config used by HiveServer2.  The job settings are copied from hadoop/hadoop.env so
+     Hive's MapReduce jobs get exactly the same containers as the MapReduce pipeline's jobs. -->
+<configuration>
+  <property><name>mapreduce.framework.name</name><value>yarn</value></property>
+  <property><name>yarn.app.mapreduce.am.env</name><value>HADOOP_MAPRED_HOME=/opt/hadoop</value></property>
+  <property><name>mapreduce.map.env</name><value>HADOOP_MAPRED_HOME=/opt/hadoop</value></property>
+  <property><name>mapreduce.reduce.env</name><value>HADOOP_MAPRED_HOME=/opt/hadoop</value></property>
+  <property><name>mapreduce.map.memory.mb</name><value>1024</value></property>
+  <property><name>mapreduce.reduce.memory.mb</name><value>2048</value></property>
+  <property><name>mapreduce.reduce.java.opts</name><value>-Xmx1536m</value></property>
+  <!-- Hive jobs only (this file is HiveServer2's client config, not the cluster's): the jars Hive ships
+       with a job (hive-exec, protobuf 3.x) take precedence over the NodeManager's Hadoop jars. -->
+  <property><name>mapreduce.job.user.classpath.first</name><value>true</value></property>
+  <!-- Same client-side polling as the MapReduce pipeline (mapreduce.py ENGINE_PROPS): only removes
+       idle waiting, does not change what is computed. -->
+  <property><name>mapreduce.client.completion.pollinterval</name><value>500</value></property>
+  <property><name>mapreduce.client.progressmonitor.pollinterval</name><value>500</value></property>
+</configuration>

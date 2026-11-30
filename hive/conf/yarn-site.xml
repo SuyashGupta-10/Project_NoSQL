@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<!-- Hadoop client config used by HiveServer2: submit jobs to the shared ResourceManager (hadoop/hadoop.env). -->
+<configuration>
+  <property><name>yarn.resourcemanager.hostname</name><value>resourcemanager</value></property>
+</configuration>

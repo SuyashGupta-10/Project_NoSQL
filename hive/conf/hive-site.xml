@@ -1,0 +1,44 @@
+<?xml version="1.0"?>
+<!--
+  HiveServer2 configuration for the logetl Hive pipeline.
+  Mounted at HIVE_CUSTOM_CONF_DIR; the apache/hive entrypoint links every file in that directory
+  into $HIVE_HOME/conf and uses it as the Hadoop client configuration too, so core-site.xml,
+  mapred-site.xml and yarn-site.xml next to this file point Hive at the SHARED HDFS + YARN cluster.
+-->
+<configuration>
+  <!-- Execution: HiveQL is compiled to MapReduce jobs on the shared YARN cluster (same cluster as the
+       MapReduce pipeline), so the comparison isolates the programming model. -->
+  <property><name>hive.execution.engine</name><value>mr</value></property>
+  <property><name>hive.exec.mode.local.auto</name><value>false</value></property>
+
+  <!-- Embedded Derby metastore inside the HS2 container: enough, every run creates and drops its own DB. -->
+  <property><name>javax.jdo.option.ConnectionURL</name><value>jdbc:derby:;databaseName=/opt/hive/metastore_db;create=true</value></property>
+  <property><name>javax.jdo.option.ConnectionDriverName</name><value>org.apache.derby.jdbc.EmbeddedDriver</value></property>
+  <property><name>hive.metastore.uris</name><value></value></property>
+  <property><name>hive.metastore.warehouse.dir</name><value>/user/hive/warehouse</value></property>
+  <property><name>hive.exec.scratchdir</name><value>/tmp/hive</value></property>
+
+  <!-- HS2 runs queries as the 'hive' user; no impersonation, no auth (local Docker lab). -->
+  <property><name>hive.server2.enable.doAs</name><value>false</value></property>
+  <property><name>hive.server2.authentication</name><value>NONE</value></property>
+  <property><name>hive.server2.thrift.port</name><value>10000</value></property>
+  <property><name>hive.server2.webui.port</name><value>10002</value></property>
+
+  <!-- Correctness: counts are always computed by a job, never answered from metastore statistics. -->
+  <property><name>hive.compute.query.using.stats</name><value>false</value></property>
+  <property><name>hive.stats.autogather</name><value>false</value></property>
+  <property><name>hive.stats.column.autogather</name><value>false</value></property>
+
+  <!-- Hive 4 (ORC) needs protobuf 3.x, but the Hadoop 3.3.6 NodeManagers put protobuf-java-2.5.0 on the task
+       classpath. Ship Hive's own protobuf jar with every Hive job; mapred-site.xml lets it win
+       (mapreduce.job.user.classpath.first). Without this, ORC writes fail with
+       NoSuchMethodError: com.google.protobuf.Internal.checkNotNull. -->
+  <property><name>hive.aux.jars.path</name><value>file:///opt/hive/lib/protobuf-java-3.24.4.jar</value></property>
+
+  <!-- Regexes are evaluated by java.util.regex (same engine as the MapReduce pipeline). -->
+  <property><name>hive.use.googleregex.engine</name><value>false</value></property>
+
+  <!-- No query results cache: every query is really executed (fair runtimes), and Hive 4's cache would
+       otherwise redirect the output of an INSERT ... DIRECTORY branch of a multi-insert into /tmp/hive/_resultscache_. -->
+  <property><name>hive.query.results.cache.enabled</name><value>false</value></property>
+</configuration>

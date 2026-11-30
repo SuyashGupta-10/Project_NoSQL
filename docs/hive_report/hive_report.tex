@@ -1,0 +1,566 @@
+% Hive pipeline report section -- DAS 839 (NoSQL) end-semester project, Phase 2
+% Build: tectonic hive_report.tex   (or: pdflatex hive_report.tex, run twice)
+\PassOptionsToPackage{obeyspaces,spaces}{url}
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage{enumitem}
+\usepackage{amssymb}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\usepackage{url}
+
+% ---- edit these two lines -------------------------------------------------
+\newcommand{\authorname}{Your Name (Roll No.)}
+\newcommand{\teamname}{DAS 839 Project Team}
+% ---------------------------------------------------------------------------
+
+% \code{...}: typewriter text with no -- ligature and line breaks at . / _ =
+\DeclareUrlCommand\code{\urlstyle{tt}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\definecolor{accent}{HTML}{2F6FDB}
+\definecolor{muted}{HTML}{9A9A92}
+\definecolor{codebg}{HTML}{F6F6F4}
+
+\lstdefinelanguage{HiveQL}[]{SQL}{
+  morekeywords={OVERWRITE,DIRECTORY,ROW,FORMAT,DELIMITED,FIELDS,TERMINATED,
+    LIMIT,OVER,PARTITION,row_number,IF,STRING,BIGINT,DOUBLE,BOOLEAN,
+    EXTERNAL,LOCATION,STORED,ORC,TEXTFILE,SERDE,SERDEPROPERTIES,PARTITIONED,LOAD,INPATH},
+  sensitive=false
+}
+\lstset{
+  language=HiveQL,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{accent}\bfseries,
+  commentstyle=\color{muted}\itshape,
+  stringstyle=\color{teal!70!black},
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{black!15},
+  columns=fullflexible, keepspaces=true,
+  breaklines=true, xleftmargin=4pt, xrightmargin=4pt,
+  aboveskip=8pt, belowskip=8pt
+}
+
+\title{\textbf{Multi-Pipeline ETL for NASA HTTP Logs}\\[4pt]
+  \large Phase 2 -- The Hive Pipeline (Hive 4.0.1 on MapReduce / YARN)}
+\author{\authorname\\ \small\teamname, DAS 839 -- NoSQL Systems}
+\date{30 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+We added Apache Hive as the third working engine of the project's ETL and reporting framework.
+All parsing, cleaning and aggregation of the NASA July/August 1995 HTTP logs run as HiveQL,
+compiled to MapReduce jobs on the same YARN/HDFS cluster that the hand-written MapReduce pipeline
+uses. The Hive pipeline implements the shared \code{Pipeline} contract unchanged, takes every
+parsing rule from \code{spec.py}, and was verified equivalent to the MongoDB pipeline field by
+field on the edge-case fixture and on all three query results for the full dataset
+(3{,}461{,}613 records, 1 malformed). On the full dataset with 500{,}000-record batches Hive took
+422.7\,s end to end against 134.8\,s for MongoDB. Most of Hive's time is a fixed cost of about
+28\,s per statement (job compilation and YARN launch), not data processing.
+\end{abstract}
+
+\tableofcontents
+\bigskip
+
+%=============================================================================
+\section{Overview and engine choice}
+
+The project runs one workload -- parse the logs, then answer three reporting queries -- on
+interchangeable engines and loads every result into PostgreSQL. MongoDB and MapReduce were
+completed in Phase~1. This section of the report covers the Hive pipeline, its verification and
+its measured performance.
+
+The Hive pipeline plugs into the same \code{Pipeline} contract as the other engines
+(\code{check_available}, \code{begin_run}, \code{process_batch}, \code{run_query},
+\code{end_run}). The controller, batching, PostgreSQL loading and reporting code are therefore
+shared and unchanged. A run is started with \code{py -m logetl run --pipeline hive} or from the
+interactive menu.
+
+\paragraph{Engine choice.} We use Apache Hive 4.0.1 (HiveServer2 with an embedded Derby
+metastore) with \code{hive.execution.engine=mr}. Every HiveQL statement compiles to MapReduce
+jobs that run on the existing YARN ResourceManager and HDFS NameNode. We preferred this to Tez
+because:
+\begin{itemize}[nosep]
+  \item \textbf{Fair comparison.} Hive and the MapReduce pipeline share the same execution layer,
+        so a runtime difference comes from Hive's compiler and plans, not from a different engine.
+  \item \textbf{No extra infrastructure.} The cluster runs Hadoop 3.3.6, the version Hive 4.0.1
+        bundles.
+  \item \textbf{Processing really happens in Hive.} Python only stages raw bytes in HDFS and passes
+        parameters; all parsing, counting and aggregation run as HiveQL inside YARN jobs.
+\end{itemize}
+Local mode is disabled (\code{hive.exec.mode.local.auto=false}), so even tiny batches go through
+YARN, exactly as in the MapReduce pipeline.
+
+%=============================================================================
+\section{Architecture and data flow}
+
+Figure~\ref{fig:flow} shows one run. Steps 1--4 repeat for every batch; only three counts per
+batch come back to Python. Steps 5--8 run once, after the last batch, over all batches.
+\code{begin_run} creates a per-run Hive database and its tables with \code{setup_run.hql} and
+checks that Hive received the exact regular expressions (Section~\ref{sec:design}).
+\code{end_run} drops the database and the run's HDFS directory unless
+\code{--keep-intermediate} is given.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  stage/.style={draw=black!55, rounded corners=3pt, minimum width=6.4cm, minimum height=1.05cm,
+               align=left, text width=6.1cm, inner sep=4pt},
+  small/.style={draw=black!55, rounded corners=3pt, minimum width=3.05cm, minimum height=1.2cm,
+               align=left, text width=2.8cm, inner sep=4pt},
+  hot/.style={draw=accent, very thick, fill=accent!10},
+  arr/.style={-{Stealth[length=2.2mm]}, black!60, thick},
+  lane/.style={draw=black!20, rounded corners=5pt, inner sep=7pt},
+  lanelabel/.style={font=\small\bfseries, text=black!60, anchor=south west}
+]
+% left lane: per batch
+\node[stage] (s1) {\textbf{1. Controller frames batch $k$}\\ \footnotesize Python: $N$ raw lines, unparsed, input order};
+\node[stage, below=0.45cm of s1] (s2) {\textbf{2. \texttt{hdfs dfs -put} to staging}\\ \footnotesize \texttt{/etl/<run>/staging/batch\_k.log}};
+\node[stage, below=0.45cm of s2] (s3) {\textbf{3. \texttt{LOAD DATA} into \texttt{raw\_lines}}\\ \footnotesize text partition \texttt{batch\_id=k}, read as latin-1};
+\node[stage, hot, below=0.45cm of s3] (s4) {\textbf{4. Multi-insert: one MapReduce job}\\ \footnotesize single-pass regex parse + counts on YARN};
+\node[small, below=0.75cm of s4.south west, anchor=north west] (bc) {\textbf{\texttt{batch\_counts}}\\ \footnotesize 3 counts per batch, to the controller};
+\node[small, below=0.75cm of s4.south east, anchor=north east] (pl) {\textbf{\texttt{parsed\_logs}}\\ \footnotesize ORC, partition $k$, valid flag, offset};
+\draw[arr] (s1) -- (s2);
+\draw[arr] (s2) -- (s3);
+\draw[arr] (s3) -- (s4);
+\draw[arr] (s4.south) -- ++(0,-0.35) -| (bc.north);
+\draw[arr] (s4.south) -- ++(0,-0.35) -| (pl.north);
+\draw[arr] (bc.west) -- ++(-0.25,0) |- (s1.west);
+\node[lane, fit=(s1)(s4)(bc)(pl)] (laneA) {};
+\node[lanelabel] at (laneA.north west) {Per batch (7 times for the full dataset)};
+
+% right lane: once
+\node[stage, right=2.0cm of pl.east, anchor=west, yshift=0cm] (q1) {\textbf{5. Q1, Q2, Q3 as HiveQL}\\ \footnotesize compiled to MapReduce job chains on YARN};
+\node[stage, below=0.45cm of q1] (q2) {\textbf{6. \texttt{INSERT OVERWRITE DIRECTORY}}\\ \footnotesize \texttt{out/qN}, tab-separated, same as MR};
+\node[stage, below=0.45cm of q2] (q3) {\textbf{7. \texttt{hdfs dfs -cat}, Python row parser}\\ \footnotesize tuples in spec column order; Q2 by rank};
+\node[stage, below=0.45cm of q3] (q4) {\textbf{8. PostgreSQL load, one commit}\\ \footnotesize run, batch, query metadata + result rows};
+\draw[arr] (pl.east) -- (q1.west);
+\draw[arr] (q1) -- (q2);
+\draw[arr] (q2) -- (q3);
+\draw[arr] (q3) -- (q4);
+\node[lane, fit=(q1)(q4)] (laneB) {};
+\node[lanelabel] at (laneB.north west) {Once, after the last batch};
+
+% note
+\node[draw=black!15, fill=black!4, rounded corners=4pt, text width=6.1cm, align=left,
+      font=\footnotesize, anchor=north west, inner sep=6pt]
+  at ($(laneB.north west |- s1.north)+(0,0.1)$)
+  {\textbf{How Python drives it}\\[2pt]
+   \texttt{beeline -f <script>.hql -{}-hivevar ...} runs each HiveQL step in the
+   \texttt{logetl-hive} container; \texttt{hdfs dfs -put/-cat} run in \texttt{logetl-namenode}.
+   Every MapReduce job runs on the shared YARN cluster that the MapReduce pipeline also uses.};
+\end{tikzpicture}
+\caption{Hive pipeline data flow. The highlighted step is the only per-batch job.}
+\label{fig:flow}
+\end{figure}
+
+\paragraph{Storage layout.} Each run gets its own database under \code{/etl/<run_id>/db}.
+\code{raw_lines} is an external text table and \code{parsed_logs} is an ORC table; both are
+partitioned by \code{batch_id}. ORC is columnar, so each query reads only the columns it needs,
+and it avoids delimiter-escaping problems with unusual resource paths. \code{batch_counts} holds
+the three per-batch counts.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+Contract method & Hive implementation (\code{logetl/pipelines/hive.py}) \\
+\midrule
+\code{check_available()} & \code{beeline -e "select 1"} and \code{hdfs dfs -ls /}; otherwise \code{PipelineUnavailable} \\
+\code{begin_run(run_id)} & clean \code{/etl/<run>}, create HDFS dirs, run \code{setup_run.hql}, verify regex md5s \\
+\code{process_batch(batch)} & put the batch bytes into HDFS, run \code{parse_batch.hql}, parse the \code{LOGETL_COUNTS} line into a \code{BatchResult} \\
+\code{run_query(name)} & run \code{q1/q2/q3_*.hql} into \code{out/qN}, \code{hdfs dfs -cat}, convert to typed tuples \\
+\code{end_run(keep)} & unless \code{keep}: \code{drop_run.hql} and \code{hdfs dfs -rm -r /etl/<run>} \\
+\bottomrule
+\end{tabularx}
+\caption{How the shared pipeline contract maps onto Hive and HDFS.}
+\end{table}
+
+%=============================================================================
+\section{Design choices for spec fidelity}\label{sec:design}
+
+Every parsing rule (the 11-group line regex, request and protocol sub-regexes, rules R1--R4,
+latin-1 input, error range 400--599, top-$N=20$) comes from \code{spec.py}. The work was making
+Hive apply those rules byte for byte, because several Hive defaults would silently change the
+results. Table~\ref{tab:fidelity} lists them.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}P{2.4cm}LL@{}}
+\toprule
+Concern & Hive default that breaks equivalence & What we did \\
+\midrule
+Input encoding & Text tables are decoded as UTF-8; the spec says latin-1 &
+  SerDe property \code{serialization.encoding=ISO-8859-1} \\
+Whole line as one column & LazySimpleSerDe splits on \texttt{\textbackslash x01}, which can occur in garbage lines &
+  One-column table with \path{serialization.last.column.takes.rest=true} \\
+NULL marker & A line that is exactly \texttt{\textbackslash N} would be read as NULL &
+  \code{serialization.null.format} set to a newline (never inside a line), plus \texttt{COALESCE(line,\textquotesingle\textquotesingle)} \\
+Line terminators in regex & Java treats byte 0x85 (U+0085, present in the data) as a line end for \texttt{\$} &
+  Prefix each pattern with \texttt{(?d)} (UNIX\_LINES), the flag the MapReduce \code{LogParser} uses \\
+Regex delivery & Hive unescapes backslashes in string literals, so \texttt{\textbackslash[} or \texttt{\textbackslash t} would change &
+  Python escapes each pattern as a Hive literal and passes it with \code{--hivevar} \\
+Proof of delivery & Wrong escaping gives no visible error &
+  \code{setup_run.hql} returns \code{md5()} of the three patterns; Python aborts unless they equal its own md5 \\
+Regex engine & \code{hive.use.googleregex.engine} would switch to RE2 semantics &
+  Set to \code{false}: \code{java.util.regex}, as in MapReduce \\
+Malformed audit & Need the same byte offset MapReduce records &
+  \code{BLOCK__OFFSET__INSIDE__FILE}, stored as \code{raw_offset} with the raw line \\
+Statistics shortcuts & \code{COUNT(*)} may be answered from metastore stats &
+  \path{hive.compute.query.using.stats=false}; stats autogather off \\
+\bottomrule
+\end{tabularx}
+\caption{Hive defaults that would break equivalence, and the fix for each.}
+\label{tab:fidelity}
+\end{table}
+
+\paragraph{Single-pass parsing.} Rather than calling \code{regexp_extract} eleven times per line,
+the parse step applies the line regex once and splits the result:
+\begin{lstlisting}
+split(regexp_replace(COALESCE(line,''), '${hivevar:LINE_RE}',
+                     '$1\n$2\n$3\n$4\n$5\n$6\n$7\n$8\n$9\n$10\n$11'), '\n') AS parts
+\end{lstlisting}
+A line is valid exactly when \code{size(parts) = 11}: a non-matching line is returned unchanged
+and contains no newline, and no capture group can contain one. The request and protocol
+sub-regexes then run on group 8 only. The month name is mapped with
+\code{map('Jan','01', ...)[parts[2]]}, and a \texttt{-} byte count becomes 0 (rule R3).
+
+\paragraph{One job per batch.} \code{parse_batch.hql} uses a Hive multi-insert: one scan of the
+batch's raw partition writes both the ORC \code{parsed_logs} partition and the
+\code{batch_counts} partition, so parsing and counting share a single MapReduce job and the
+counts are computed in the engine, as the contract requires.
+\begin{lstlisting}
+FROM (SELECT off, line, parts, size(parts) = 11 AS valid FROM ( ... ) r) p
+INSERT INTO TABLE parsed_logs PARTITION (batch_id = ${hivevar:BATCH})
+  SELECT valid, IF(valid, parts[0], NULL), ... , off, IF(valid, NULL, line)
+INSERT INTO TABLE batch_counts PARTITION (batch_id = ${hivevar:BATCH})
+  SELECT count(*), COALESCE(sum(IF(valid,1,0)),0), COALESCE(sum(IF(valid,0,1)),0);
+\end{lstlisting}
+
+%=============================================================================
+\section{Query implementation}
+
+Each query is a short HiveQL file over \code{parsed_logs WHERE valid}, across all batches. Results
+are written with \code{INSERT OVERWRITE DIRECTORY ... FIELDS TERMINATED BY '\t'}, the same
+tab-separated format the MapReduce pipeline produces, so one Python row parser serves both. The
+error bounds and \code{TOP_N} are hivevars taken from \code{spec.py}, never typed into the HQL.
+
+\paragraph{Q1 -- daily traffic.} Map-side aggregation (\code{hive.map.aggr=true}) pre-combines in
+each mapper, like a MapReduce combiner, and reduce-deduplication lets the \code{GROUP BY} and
+\code{ORDER BY} share one shuffle.
+\begin{lstlisting}
+SELECT log_date, status_code, COUNT(*) AS request_count,
+       SUM(bytes_transferred) AS total_bytes
+FROM parsed_logs WHERE valid
+GROUP BY log_date, status_code
+ORDER BY log_date, status_code;
+\end{lstlisting}
+
+\paragraph{Q2 -- top 20 resources.} The inner query aggregates per path, sorts by count
+descending then path ascending, and keeps 20; the outer query adds the rank. The path tie-break
+makes the top 20 deterministic, and Hive compares strings in code-point order, as the spec
+requires. The empty \code{resource_path} produced by one-token requests stays in the grouping,
+as in the other pipelines.
+\begin{lstlisting}
+SELECT row_number() OVER (ORDER BY request_count DESC, resource_path ASC) AS rnk,
+       resource_path, request_count, total_bytes, distinct_host_count
+FROM (SELECT resource_path, COUNT(*) AS request_count,
+             SUM(bytes_transferred) AS total_bytes,
+             COUNT(DISTINCT host)   AS distinct_host_count
+      FROM parsed_logs WHERE valid
+      GROUP BY resource_path
+      ORDER BY request_count DESC, resource_path ASC
+      LIMIT 20) top;
+\end{lstlisting}
+
+\paragraph{Q3 -- hourly errors.} \code{COUNT(DISTINCT ...)} ignores NULLs, so only hosts of error
+requests are counted.
+\begin{lstlisting}
+SELECT log_date, log_hour,
+       SUM(IF(is_err,1,0)) AS error_request_count,
+       COUNT(*)            AS total_request_count,
+       CAST(SUM(IF(is_err,1,0)) AS DOUBLE) / CAST(COUNT(*) AS DOUBLE) AS error_rate,
+       COUNT(DISTINCT IF(is_err, host, NULL)) AS distinct_error_hosts
+FROM (SELECT log_date, log_hour, host,
+             status_code BETWEEN 400 AND 599 AS is_err
+      FROM parsed_logs WHERE valid) e
+GROUP BY log_date, log_hour
+ORDER BY log_date, log_hour;
+\end{lstlisting}
+
+\paragraph{How Hive plans them.} Q1 and Q3 compile into a short chain: a grouped aggregation,
+then a global sort. Q2 needs more stages: the aggregation with a distinct count, a global sort
+with \code{LIMIT}, and a separate windowing stage for \code{row_number()}. A global
+\code{ORDER BY} runs through one reducer, which is acceptable here: Q1 and Q3 sort at most a few
+thousand groups, and Q2's window sees only 20 rows.
+
+%=============================================================================
+\section{Integration problems and fixes}
+
+Three problems appeared only when Hive ran against the real shared cluster. All were fixed in
+Hive's own configuration (\code{hive/conf}, \code{docker-compose.yml}); the Hadoop cluster and the
+MapReduce pipeline were not changed.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}P{2.0cm}LLL@{}}
+\toprule
+Problem & Symptom & Root cause & Fix \\
+\midrule
+Protobuf clash & Map tasks fail: \code{NoSuchMethodError} in \path{com.google.protobuf.Internal.checkNotNull} &
+  Cluster classpath has \code{protobuf-java-2.5.0}; Hive's ORC writer needs 3.x &
+  Ship \path{protobuf-java-3.24.4.jar} via \code{hive.aux.jars.path}; \path{mapreduce.job.user.classpath.first=true} in Hive's \code{mapred-site.xml} \\
+\addlinespace
+HiveServer2 restart & ``HiveServer2 running as process 7. Stop it first.'' &
+  Stale PID file survives \code{docker restart} &
+  \path{HIVESERVER2_PID_DIR=/run/hs2} on a \code{tmpfs} mount \\
+\addlinespace
+Counts unreadable & ``Error while processing statement: null'' &
+  Hive 4's query-results cache redirected the multi-insert's directory output to \path{/tmp/hive/_resultscache_} &
+  \path{hive.query.results.cache.enabled=false}; counts go to a \code{batch_counts} partition, read with a fetch-task \code{SELECT} \\
+\bottomrule
+\end{tabularx}
+\caption{Problems found on the shared cluster.}
+\end{table}
+
+Two log messages are harmless: a ConstantPropagate ``Unable to evaluate GenericUDFMap'' error in
+the HiveServer2 log (the month map is then evaluated at run time) and beeline's ``Failed to create
+directory: /home/hive/.beeline'' warning.
+
+%=============================================================================
+\section{Equivalence verification}
+
+Hive's output matches the MongoDB pipeline exactly at every level checked: parsed fields, batch
+counts and all three query results (Table~\ref{tab:equiv}).
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}P{2.0cm}P{2.9cm}LP{3.3cm}@{}}
+\toprule
+Level & Input & Check & Result \\
+\midrule
+Unit tests & synthetic strings &
+  14 tests in \path{tests/test_hive_pipeline.py}: regex round-trip through Hive's literal unescaping, \texttt{(?d)} prefix, md5s, single-pass split, Q1--Q3 row parsing, counts parsing &
+  14/14 pass \\
+\addlinespace
+Field by field & \code{edge_cases.log}, 63 records, batch size 10 &
+  \path{scripts/check_hive_parse.py} exports \code{parsed_logs} and compares every field and offset with the Python reference parse &
+  0 differences; the malformed line flagged at the right byte offset \\
+\addlinespace
+Query results & same fixture &
+  \code{py -m logetl compare <hive> <mongodb>} (FULL OUTER JOIN in PostgreSQL) &
+  EQUIVALENT (13 / 20 / 11 rows) \\
+\addlinespace
+Query results & full dataset, 3{,}461{,}613 records, batch size 500{,}000 &
+  \code{compare} \path{hive-20261130-020441-8801} \path{mongodb-20261130-021157-65b1} &
+  EQUIVALENT: 295 / 20 / 1{,}369 identical rows \\
+\bottomrule
+\end{tabularx}
+\caption{Verification levels and outcomes.}
+\label{tab:equiv}
+\end{table}
+
+Both full runs report 3{,}461{,}613 records, 3{,}461{,}612 valid and 1 malformed (in batch 4),
+over 7 batches. \code{compare} allows \code{error_rate} to differ by at most $10^{-12}$; every
+other column must match exactly. The fixture covers one-token requests (empty
+\code{resource_path}), \texttt{-} byte counts, error statuses and a malformed line; latin-1 bytes
+are exercised by the full dataset.
+
+%=============================================================================
+\section{Performance results}
+
+Both full runs used the same machine and the same batch size (500{,}000 records, 7 batches) and
+ran one right after the other. Figure~\ref{fig:runtime} splits each run's end-to-end runtime by
+step; per-batch times are in Appendix~\ref{app:batches}.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar stacked,
+  clip=false,
+  width=0.92\linewidth, height=4.6cm,
+  bar width=0.55cm,
+  xmin=0, xmax=470,
+  xlabel={End-to-end runtime (s)},
+  symbolic y coords={MongoDB,Hive},
+  ytick=data,
+  y tick label style={font=\small\bfseries},
+  enlarge y limits=0.55,
+  legend style={at={(0.5,1.04)}, anchor=south, legend columns=5, font=\footnotesize, draw=none},
+  legend cell align=left,
+  axis lines*=left,
+  xmajorgrids, grid style={black!8},
+  every node near coord/.append style={font=\scriptsize},
+]
+\addplot[fill=accent!85, draw=white] coordinates {(274.33,Hive) (101.53,MongoDB)};
+\addplot[fill=accent!35, draw=white] coordinates {(26.75,Hive) (3.31,MongoDB)};
+\addplot[fill=accent!60, draw=white] coordinates {(91.73,Hive) (23.01,MongoDB)};
+\addplot[fill=accent!20, draw=white] coordinates {(28.31,Hive) (5.53,MongoDB)};
+\addplot[fill=black!25, draw=white] coordinates {(1.58,Hive) (1.37,MongoDB)};
+\legend{7 batches, Q1, Q2, Q3, Other}
+\node[anchor=west, font=\small\bfseries] at (axis cs:422.7,Hive) {\,422.7 s};
+\node[anchor=west, font=\small\bfseries] at (axis cs:134.75,MongoDB) {\,134.8 s};
+\end{axis}
+\end{tikzpicture}
+\caption{Hive took 3.1 times as long as MongoDB on the full dataset (runs
+\texttt{hive-20261130-020441-8801} and \texttt{mongodb-20261130-021157-65b1}).}
+\label{fig:runtime}
+\end{figure}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Step & Hive (s) & MongoDB (s) \\
+\midrule
+7 batches (Extract + Transform) & 274.3 & 101.5 \\
+Q1 daily traffic & 26.8 & 3.3 \\
+Q2 top resources & 91.7 & 23.0 \\
+Q3 hourly errors & 28.3 & 5.5 \\
+Other (setup, PostgreSQL load) & 1.6 & 1.4 \\
+\midrule
+\textbf{Total runtime} & \textbf{422.7} & \textbf{134.8} \\
+\bottomrule
+\end{tabular}
+\caption{Runtime breakdown, full dataset, batch size 500{,}000.}
+\end{table}
+
+Hive took 37.4--40.3\,s per batch and MongoDB 13.7--15.0\,s. Q2 was the slowest query in both
+pipelines, but for Hive it cost more than Q1 and Q3 together.
+
+%=============================================================================
+\section{Discussion}
+
+\paragraph{Fixed cost dominates.} Most of Hive's runtime is a fixed cost per statement, not data
+processing. Comparing the 63-record fixture run with the full run shows this directly:
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Step & Fixture (10 records/batch) & Full (500{,}000 records/batch) & Fixed-cost share \\
+\midrule
+One batch (parse + count) & 28.0--33.2 s & 37.4--40.3 s & about 75\% \\
+Q1 daily traffic & 27.9 s & 26.8 s & almost all \\
+Q2 top resources & 69.8 s & 91.7 s & about 75\% \\
+Q3 hourly errors & 27.6 s & 28.3 s & almost all \\
+\bottomrule
+\end{tabular}
+\caption{Hive step times on the fixture and on the full dataset.}
+\end{table}
+
+A 10-record batch already costs about 28\,s: beeline start-up, HiveServer2 compilation, YARN
+application launch and task JVM start-up. Processing 500{,}000 real records adds only about 10\,s.
+Q1 and Q3 take the same time on 63 records as on 3.46 million.
+
+\paragraph{Why Q2 is slowest.} Q2 compiles into more chained MapReduce stages than Q1 or Q3
+(distinct aggregation, global sort with \code{LIMIT}, then the window). Each stage pays the launch
+cost again, so Q2 costs about 2.5--3 times as much as the other queries even on the tiny fixture.
+
+\paragraph{Batch size matters more for Hive than for MongoDB.} Because each batch pays about
+28\,s up front, small batches multiply that cost: in the full run the 7 batches alone spend
+roughly 200\,s of the 422.7\,s total on fixed overhead. Larger batches amortise it.
+
+\paragraph{Implementation effort.} Hive needed the least engine code of the cluster pipelines:
+about 220 lines in five working HQL files (setup, parse, three queries) plus a 186-line Python
+adapter, against 8 Java classes (608 lines) plus a 117-line adapter for MapReduce. The queries
+read like the specification's SQL, so checking them against the spec was quick. The effort went
+into configuration and fidelity details (encoding, regex delivery, classpath) instead.
+
+\paragraph{Suitability.} Hive on MapReduce suits large, infrequent batch analytics, where a
+declarative query over a large dataset on an existing Hadoop cluster beats writing Java jobs. It
+does not suit small or frequent batches, where its fixed per-query cost dominates. On this
+3.46-million-record dataset MongoDB was 3.1 times faster end to end, because its aggregations run
+in a long-lived server with no job launch per step.
+
+%=============================================================================
+\appendix
+\section{Per-batch timings}\label{app:batches}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+Batch & Records & Malformed & Hive (s) & MongoDB (s) \\
+\midrule
+1 & 500{,}000 & 0 & 40.28 & 13.72 \\
+2 & 500{,}000 & 0 & 38.90 & 14.26 \\
+3 & 500{,}000 & 0 & 39.45 & 14.82 \\
+4 & 500{,}000 & 1 & 39.61 & 14.85 \\
+5 & 500{,}000 & 0 & 39.39 & 14.80 \\
+6 & 500{,}000 & 0 & 39.28 & 14.97 \\
+7 & 461{,}613 & 0 & 37.42 & 14.11 \\
+\bottomrule
+\end{tabular}
+\caption{Full dataset, batch size 500{,}000.}
+\end{table}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+Batch & Records & Valid & Malformed & Hive (s) \\
+\midrule
+1 & 10 & 10 & 0 & 33.16 \\
+2 & 10 & 10 & 0 & 31.16 \\
+3 & 10 & 10 & 0 & 31.21 \\
+4 & 10 & 10 & 0 & 30.89 \\
+5 & 10 & 10 & 0 & 29.10 \\
+6 & 10 & 10 & 0 & 28.26 \\
+7 & 3 & 2 & 1 & 27.98 \\
+\bottomrule
+\end{tabular}
+\caption{Fixture \texttt{edge\_cases.log}, batch size 10 (run \texttt{hive-20261130-015756-a32b});
+queries took 27.9\,s (Q1), 69.8\,s (Q2) and 27.6\,s (Q3).}
+\end{table}
+
+\section{Files added or changed}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+Path & Purpose \\
+\midrule
+\code{logetl/pipelines/hive.py} & \code{HivePipeline}: beeline/HDFS calls, regex transport, md5 check, result parsing \\
+\code{hive/hql/setup_run.hql} & per-run database, \code{raw_lines}, \code{parsed_logs}, \code{batch_counts}; regex md5 \\
+\code{hive/hql/parse_batch.hql} & load a batch, multi-insert parse + counts \\
+\code{hive/hql/q1/q2/q3_*.hql} & the three reporting queries \\
+\code{hive/hql/drop_run.hql}, \code{export_parsed.hql} & cleanup; parsed-data export for verification \\
+\code{hive/conf/*.xml} & Hive, HDFS, YARN and MapReduce client settings \\
+\code{docker-compose.yml} & \code{hive} service (\code{apache/hive:4.0.1}, ports 10000 and 10002) \\
+\code{logetl/config.py}, \code{pipelines/__init__.py} & Hive settings; registers \code{hive} as implemented \\
+\code{scripts/check_hive_parse.py} & field-by-field check against the Python reference parse \\
+\code{tests/test_hive_pipeline.py} & 14 unit tests \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection*{Reproduce}
+\begin{lstlisting}[language={}]
+docker compose up -d
+py -m logetl run --pipeline hive --batch-size 10 --input tests/fixtures/edge_cases.log --keep-intermediate
+py scripts/check_hive_parse.py <hive_run_id> --batch-size 10
+py -m logetl run --pipeline hive --batch-size 500000
+py -m logetl compare <hive_run_id> <mongodb_run_id>
+\end{lstlisting}
+
+\end{document}
