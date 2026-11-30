@@ -2,26 +2,25 @@
 
 DAS 839 – NoSQL Systems, end-semester project.
 
-This tool runs the **same** ETL and analytics workload on the NASA Kennedy Space Center HTTP logs
-(Jul + Aug 1995, 3.46 M requests) with one execution engine of your choice: **MongoDB, Hadoop
-MapReduce**, Pig or Hive. It loads the aggregated results into **PostgreSQL** and prints a report
-with the run's runtime and batch statistics.
+The same ETL and analytics workload on the NASA Kennedy Space Center HTTP logs (Jul + Aug 1995,
+3.46 M requests), run with one engine of your choice: **MongoDB, Hadoop MapReduce, Apache Pig or
+Apache Hive**. The aggregated results go to a relational database together with the run's runtime
+and batch statistics, and a report module prints them.
 
-| Pipeline | Status |
-|---|---|
-| MongoDB (aggregation pipelines) | ✅ Phase 1 |
-| Hadoop MapReduce (Java, on YARN) | ✅ Phase 1 |
-| Apache Pig | Phase 2 (listed in the menu, not yet implemented) |
-| Apache Hive | Phase 2 (listed in the menu, not yet implemented) |
+| Pipeline | Owner | Code |
+|---|---|---|
+| MongoDB (aggregation pipelines) | Suyash Gupta (BT2024117) | `logetl/pipelines/mongodb.py` |
+| MapReduce (Hadoop Streaming) | Melvin Infant A (PH2025506) | `mapreduce/` |
+| Pig (Pig Latin on YARN) | Pushkar Yadav (BT2024153) | `pig/`, `logetl/pipelines/pig.py` |
+| Hive (HiveQL on HiveServer2) | Vishal Sriram (BT2024036) | `hive/`, `logetl/pipelines/hive.py` |
 
-The design (architecture, parsing rules, batching, schema, equivalence plan, results) is in
-**[docs/PHASE1_DESIGN.md](docs/PHASE1_DESIGN.md)**.
+**Submission:** [deliverables/](deliverables/), which holds the compact report
+([Report.pdf](deliverables/Report.pdf)), sample outputs, the video guide, and a map of every required item.
 
 ## Prerequisites
 
 * Docker Desktop (about 6 GB of RAM free for the containers)
 * Python 3.10+
-* A JDK 9+ (only to compile the MapReduce jar; the cluster itself runs Java 8)
 
 ## Setup (once)
 
@@ -33,76 +32,74 @@ pip install -r requirements.txt
 docker compose up -d
 ```
 
-Fetch the official dataset into `data/` (the only allowed processing outside the pipelines is decompression):
+Fetch the official dataset into `data/` (decompression is the only processing allowed outside the pipelines):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/download_data.ps1
 ```
 
-Build the MapReduce jar (needs the containers running, because it copies the Hadoop client jars out of them):
+For the Pig pipeline, install Pig into the namenode container:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File mapreduce/build.ps1
+powershell -ExecutionPolicy Bypass -File pig/install_pig.ps1
 ```
-
-On macOS/Linux use `scripts/download_data.sh` and `mapreduce/build.sh`.
 
 ## Usage
 
-Interactive menu (pick a pipeline and batch size, then the run starts and the report prints):
+Interactive menu (pick one pipeline and a batch size; the report prints after the run):
 
 ```bash
 python -m logetl
 ```
-
-Non-interactive:
 
 ```bash
 python -m logetl run --pipeline mongodb --batch-size 500000
 ```
 
 ```bash
-python -m logetl run --pipeline mapreduce --batch-size 500000
+python -m logetl run --pipeline pig --batch-size 500000
 ```
-
-Re-print a stored report, which reads only from PostgreSQL:
 
 ```bash
-python -m logetl report --pipeline mapreduce --all
+python -m logetl run --pipeline hive --batch-size 500000
 ```
 
-List all runs:
+MapReduce has its own runner (see [mapreduce/README.md](mapreduce/README.md)):
+
+```bash
+python mapreduce/run_etl.py --pipeline mapreduce --input data/NASA_access_log_Jul95 data/NASA_access_log_Aug95 --batch-size 500000 --mode hadoop --db mysql
+```
+
+Re-print a stored report (reads only from PostgreSQL), list runs, or compare two runs row by row:
+
+```bash
+python -m logetl report --pipeline mongodb --all
+```
 
 ```bash
 python -m logetl runs
 ```
 
-Prove that two pipelines produced identical results:
-
 ```bash
 python -m logetl compare <run_id_A> <run_id_B>
 ```
 
-Quick demo on the 63-line edge-case fixture (MongoDB finishes in under a second; MapReduce takes about 5 minutes because each batch is a YARN job):
+Quick demo on the 63-line edge-case file:
 
 ```bash
 python -m logetl run --pipeline mongodb --batch-size 10 --input tests/fixtures/edge_cases.log
 ```
 
-Unit tests:
+Tests:
 
 ```bash
 python -m pytest -q
 ```
 
-## Web UIs
+## Web UIs and connections
 
-* HDFS NameNode: http://localhost:9870
-* YARN ResourceManager (MapReduce job history for a run): http://localhost:8088
-* PostgreSQL: `localhost:5432`, database/user/password `logetl`
-* MongoDB: `localhost:27017`, database `logetl`. Use `--keep-intermediate` to keep the parsed collections for inspection
+* HDFS NameNode http://localhost:9870 · YARN http://localhost:8088 · HiveServer2 http://localhost:10002
+* PostgreSQL `localhost:5432` (database/user/password `logetl`) · MongoDB `localhost:27017` (database `logetl`)
 
-## Configuration
-
-Environment variables (defaults in `logetl/config.py`): `LOGETL_PG_DSN`, `LOGETL_MONGO_URI`,
-`LOGETL_MONGO_DB`, `LOGETL_HADOOP_CONTAINER`.
+Environment overrides (defaults in `logetl/config.py`): `LOGETL_PG_DSN`, `LOGETL_MONGO_URI`,
+`LOGETL_MONGO_DB`, `LOGETL_HADOOP_CONTAINER`, `LOGETL_HIVE_CONTAINER`, `LOGETL_HIVE_JDBC_URL`.
