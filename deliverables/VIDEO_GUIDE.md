@@ -18,6 +18,27 @@ What the brief requires in the video (DAS 839 project statement, "Video Presenta
 | 5 | Vishal | Hive: HiveQL / ORC design, run, equivalence + runtime findings | 3 min |
 | 6 | All | Comparison table (Report §7) and close: each person gives one takeaway | 1.5 min |
 
+## Demo commands for each member
+
+Everyone runs from the repo folder with Docker Desktop running. Each live demo should show
+selecting the pipeline, a run starting and finishing, the report (runtime, batch size, number of
+batches, average batch size), and the rows stored in PostgreSQL. A full-dataset run on the Hadoop
+pipelines takes several minutes, so the 63-line edge-case file with batch size 100 (one batch) is
+the quickest live run. Then re-print the report of your earlier full run.
+
+| Member | Start the services | Live run | Full-run report |
+|---|---|---|---|
+| Suyash (MongoDB) | `docker compose up -d postgres mongodb` | `python -m logetl` → `3` → Enter | `python -m logetl report --pipeline mongodb` |
+| Melvin (MapReduce) | Hadoop + PostgreSQL as in [mapreduce/README.md](../mapreduce/README.md) | `python3 mapreduce/run_etl.py --pipeline mapreduce --mode hadoop --batch-size 100 --input tests/fixtures/edge_cases.log` | `python3 mapreduce/report.py` |
+| Pushkar (Pig) | `docker compose up -d`, then once: `powershell -ExecutionPolicy Bypass -File pig/install_pig.ps1` | `python -m logetl run --pipeline pig --batch-size 100 --input tests/fixtures/edge_cases.log` | `python -m logetl report --pipeline pig` |
+| Vishal (Hive) | `docker compose up -d` (HiveServer2 takes about a minute to accept connections) | `python -m logetl run --pipeline hive --batch-size 100 --input tests/fixtures/edge_cases.log` | `python -m logetl report --pipeline hive` |
+
+Show the stored rows in PostgreSQL with any pipeline name, for example:
+
+```bash
+docker exec logetl-postgres psql -U logetl -c "SELECT run_id, pipeline, runtime_seconds, num_batches, avg_batch_size, malformed_records FROM etl_run ORDER BY started_at DESC LIMIT 5;"
+```
+
 ---
 
 ## Your segment: MongoDB pipeline (Suyash Gupta, BT2024117)
