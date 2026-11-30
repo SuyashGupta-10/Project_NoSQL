@@ -109,11 +109,14 @@ class PigPipeline(Pipeline):
         return p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
 
     def _spec_params(self) -> dict[str, str]:
-        """The three spec regexes (verbatim from spec.py) as Pig params."""
+        """The three spec regexes as Pig params.
+        Escaped with 4 backslashes so that Pig's parameter file reader and
+        Pig Latin's string literal parser leave the regex intact for Java.
+        """
         return {
-            "LINE_REGEX": spec.LINE_REGEX,
-            "REQUEST_REGEX": spec.REQUEST_REGEX,
-            "PROTOCOL_REGEX": spec.PROTOCOL_REGEX,
+            "LINE_REGEX": spec.LINE_REGEX.replace("\\", "\\\\\\\\"),
+            "REQUEST_REGEX": spec.REQUEST_REGEX.replace("\\", "\\\\\\\\"),
+            "PROTOCOL_REGEX": spec.PROTOCOL_REGEX.replace("\\", "\\\\\\\\"),
         }
 
     def _count_valid_malformed(self, parsed_hdfs_dir: str) -> tuple[int, int]:
@@ -146,13 +149,15 @@ class PigPipeline(Pipeline):
                 "Hadoop cluster not reachable (is 'docker compose up -d' running "
                 f"and HDFS out of safe mode?): {p.stderr.decode(errors='replace')[-500:]}"
             )
-        # (b) Pig binary present in the container
-        p2 = self._exec(["which", "pig"], check=False)
+        # (b) Pig binary present in the container (use `command -v` since `which` is absent in apache/hadoop:3)
+        p2 = self._exec(["bash", "-c", "command -v pig"], check=False)
         if p2.returncode != 0:
             raise PipelineUnavailable(
                 "Apache Pig is not installed in the namenode container. "
                 "Run:  powershell -ExecutionPolicy Bypass -File pig/install_pig.ps1"
             )
+        # Ensure MapReduce JobHistoryServer is running (used by Pig client)
+        self._exec(["bash", "-c", "pgrep -f JobHistoryServer > /dev/null || mapred --daemon start historyserver"], check=False)
         # (c) Pig scripts directory is mounted in the container
         p3 = self._exec(["ls", _PIG_SCRIPTS_IN_CONTAINER], check=False)
         if p3.returncode != 0:
@@ -238,13 +243,13 @@ class PigPipeline(Pipeline):
             return [(r[0], int(r[1]), int(r[2]), int(r[3])) for r in rows if len(r) >= 4]
 
         if query_name == "q2_top_resources":
-            # RANK prepends a rank column: rank, resource_path, request_count, total_bytes, distinct_host_count
-            # spec expects: resource_path, request_count, total_bytes, distinct_host_count
-            rows.sort(key=lambda r: int(r[0]))   # sort by rank to preserve engine order
-            return [
-                (r[1], int(r[2]), int(r[3]), int(r[4]))
-                for r in rows if len(r) >= 5
+            # output: resource_path, request_count, total_bytes, distinct_host_count (already ordered by Pig LIMIT 20)
+            result = [
+                (r[0], int(r[1]), int(r[2]), int(r[3]))
+                for r in rows if len(r) >= 4
             ]
+            result.sort(key=lambda r: (-r[1], r[0]))
+            return result
 
         if query_name == "q3_hourly_errors":
             # output: log_date, log_hour, error_request_count, total_request_count, error_rate, distinct_error_hosts

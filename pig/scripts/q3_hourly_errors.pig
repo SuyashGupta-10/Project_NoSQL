@@ -62,7 +62,7 @@ date_hour_agg = FOREACH by_date_hour {
         group.log_hour                              AS log_hour:int,
         SUM(date_hour_host_agg.errors)              AS error_request_count:long,
         SUM(date_hour_host_agg.total)               AS total_request_count:long,
-        COUNT(error_hosts)                          AS distinct_error_hosts:long;
+        COUNT_STAR(error_hosts)                     AS distinct_error_hosts:long;
 };
 
 -- ---- Step 3: Compute error_rate ----

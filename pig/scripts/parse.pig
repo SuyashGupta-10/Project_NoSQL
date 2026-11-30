@@ -20,11 +20,6 @@
 -- ---------------------------------------------------------------------------
 raw = LOAD '$INPUT' USING PigStorage('\n') AS (raw_line:chararray);
 
--- Add a row number for auditing using RANK.
--- RANK adds a leading column named 'rank_raw' (Pig default: rank_<alias>).
-raw_ranked = RANK raw;
--- raw_ranked schema: (rank_raw:long, raw_line:chararray)
-
 -- ---------------------------------------------------------------------------
 -- 2. Apply LINE_REGEX to every line (R2: well-formed iff whole line matches)
 -- ---------------------------------------------------------------------------
@@ -33,8 +28,7 @@ raw_ranked = RANK raw;
 --   0: host      1: day    2: month_name  3: year
 --   4: hh        5: mi     6: ss          7: zone
 --   8: request   9: status 10: bytes
-parsed_attempt = FOREACH raw_ranked GENERATE
-    rank_raw                        AS line_no:long,
+parsed_attempt = FOREACH raw GENERATE
     raw_line                        AS raw_line:chararray,
     REGEX_EXTRACT_ALL(raw_line, '$LINE_REGEX') AS captures:tuple(
         host:chararray, day:chararray, month_name:chararray, year:chararray,
@@ -56,7 +50,6 @@ malformed   = FILTER parsed_attempt BY captures IS NULL;
 -- 4a. Month name -> 2-digit number string using Pig ternary conditionals.
 -- (Pig has no CASE/SWITCH; chained ternary is the idiomatic approach.)
 with_month_num = FOREACH well_formed GENERATE
-    line_no,
     captures.host           AS host:chararray,
     captures.day            AS day:chararray,
     captures.year           AS year:chararray,
@@ -68,22 +61,24 @@ with_month_num = FOREACH well_formed GENERATE
     captures.status         AS status:chararray,
     captures.bytes_field    AS bytes_field:chararray,
     -- Month name -> two-digit month number (R3)
-    (captures.month_name == 'Jan' ? '01' :
-     captures.month_name == 'Feb' ? '02' :
-     captures.month_name == 'Mar' ? '03' :
-     captures.month_name == 'Apr' ? '04' :
-     captures.month_name == 'May' ? '05' :
-     captures.month_name == 'Jun' ? '06' :
-     captures.month_name == 'Jul' ? '07' :
-     captures.month_name == 'Aug' ? '08' :
-     captures.month_name == 'Sep' ? '09' :
-     captures.month_name == 'Oct' ? '10' :
-     captures.month_name == 'Nov' ? '11' : '12') AS mm:chararray;
+    (CASE captures.month_name
+        WHEN 'Jan' THEN '01'
+        WHEN 'Feb' THEN '02'
+        WHEN 'Mar' THEN '03'
+        WHEN 'Apr' THEN '04'
+        WHEN 'May' THEN '05'
+        WHEN 'Jun' THEN '06'
+        WHEN 'Jul' THEN '07'
+        WHEN 'Aug' THEN '08'
+        WHEN 'Sep' THEN '09'
+        WHEN 'Oct' THEN '10'
+        WHEN 'Nov' THEN '11'
+        WHEN 'Dec' THEN '12'
+     END) AS mm:chararray;
 
 -- 4b. Build log_date and timestamp strings (R3).
 -- NOTE: Pig CONCAT() takes exactly 2 arguments; nesting is required for 3+ parts.
 with_dates = FOREACH with_month_num GENERATE
-    line_no,
     host,
     hh,
     request,
@@ -101,7 +96,6 @@ with_dates = FOREACH with_month_num GENERATE
 
 -- 4c. Apply REQUEST_REGEX and PROTOCOL_REGEX to extract method/path/protocol (R4).
 with_request = FOREACH with_dates GENERATE
-    line_no,
     host,
     timestamp_str,
     log_date,
