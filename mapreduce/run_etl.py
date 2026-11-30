@@ -18,7 +18,6 @@ import sys
 import time
 import uuid
 
-from etl_db import DB
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MR_SCRIPT = os.path.join(HERE, "mr", "mr_jobs.py")
@@ -94,76 +93,100 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="demo: only first N lines of each input file")
     ap.add_argument("--batch-size", type=int, default=100000)
     ap.add_argument("--mode", choices=["local", "hadoop"], default="local")
-    ap.add_argument("--db", choices=["mysql", "sqlite", "none"], default="mysql")
-    ap.add_argument("--db-path", default="results.db")
+    ap.add_argument("--db", choices=["postgres", "none"], default="postgres")
     ap.add_argument("--workdir", default="work")
     a = ap.parse_args()
 
     if a.pipeline != "mapreduce":
-        sys.exit("Pipeline '%s' not implemented yet (Phase 1: mapreduce only)." % a.pipeline)
+        sys.exit("Pipeline '%s' not implemented here (MapReduce only)." % a.pipeline)
 
-    run_id = datetime.datetime.now().strftime("%Y%m%d%H%M%S-") + uuid.uuid4().hex[:6]
+    now_utc = lambda: datetime.datetime.now(datetime.timezone.utc)
+    run_id = "mapreduce-%s-%s" % (datetime.datetime.now().strftime("%Y%m%d-%H%M%S"), uuid.uuid4().hex[:4])
     work = os.path.join(a.workdir, run_id)
     batch_dir = os.path.join(work, "batches")
-    db = DB(a.db, a.db_path) if a.db != "none" else None
 
     t0 = time.time()                         # ---- runtime starts: reading input
-    started = datetime.datetime.now().isoformat(timespec="seconds")
+    started = now_utc()
+    b_start = now_utc()
     nb = split_into_batches(a.input, a.batch_size, batch_dir, a.limit)
-    results = {}
+    results, qtime = {}, {}
     for q in QUERIES:
-        print("[%s] running %s ..." % (a.pipeline, q), flush=True)
+        print("[mapreduce] running %s ..." % q, flush=True)
+        tq = time.time()
         results[q] = (run_hadoop(q, batch_dir, run_id) if a.mode == "hadoop"
                       else run_local(q, batch_dir, work))
+        qtime[q] = (time.time() - tq, now_utc())
+    b_end = now_utc()
 
-    # ---- parse meta (from q1 job output) and result rows
-    total = malformed = 0
-    batch_rows, q1 = [], []
+    # ---- parse meta counters (emitted by the q1 job) and q1 rows
+    total, rec, mal, q1 = 0, {}, {}, []
     for ln in results["q1"]:
         p = ln.split("\t")
         if p[0] == "T":
             total = int(p[1])
-        elif p[0] == "M":
-            malformed = int(p[1])
+        elif p[0].startswith("M|"):
+            mal[int(p[0][2:])] = int(p[1])
         elif p[0].startswith("B|"):
-            batch_rows.append((run_id, int(p[0][2:]), int(p[1])))
+            rec[int(p[0][2:])] = int(p[1])
         elif p[0] == "D":
             q1.append(p[1:])
-    last_batch = max(b[1] for b in batch_rows)
-    nonempty = len([b for b in batch_rows if b[2] > 0])
+    malformed = sum(mal.values())
+    nonempty = len([b for b in rec if rec[b] > 0])
     avg = total / nonempty
+    last_batch = max(rec)
+    q2 = [l.split("\t") for l in results["q2"]]
+    q3 = [l.split("\t") for l in results["q3"]]
 
-    if db is None:
+    if a.db == "none":
         runtime = time.time() - t0
         print("\n===== RESULTS (no DB) =====")
         print("pipeline=mapreduce records=%d malformed=%d batches=%d batch_size=%d avg_batch_size=%.2f runtime=%.2fs"
               % (total, malformed, nonempty, a.batch_size, avg, runtime))
-        print("batch sizes:", sorted((b[1], b[2]) for b in batch_rows))
+        print("batch sizes:", sorted(rec.items()))
         print("\n-- Q1 daily traffic: date status requests bytes")
-        for r in sorted(q1)[:100000]: print("\t".join(r))
+        for r in sorted(q1): print("\t".join(r))
         print("\n-- Q2 top 20 resources: path requests bytes distinct_hosts")
-        for l in results["q2"]: print(l)
+        for r in q2: print("\t".join(r))
         print("\n-- Q3 hourly errors: date hour errors total rate distinct_error_hosts")
-        for l in results["q3"][:100000]: print(l)
+        for r in q3: print("\t".join(r))
         return
-    now = datetime.datetime.now().isoformat(timespec="seconds")
-    base = (run_id, "mapreduce", last_batch, now)
-    db.insert("runs", [(run_id, "mapreduce", started, None, a.batch_size, nonempty,
-                        total, avg, malformed)])
-    db.insert("batches", sorted(batch_rows, key=lambda r: r[1]))
-    db.insert("q1_daily_traffic", [base + (d, int(s), int(c), int(b)) for d, s, c, b in q1])
-    db.insert("q2_top_resources", [base + (p[0], int(p[1]), int(p[2]), int(p[3]))
-                                   for p in (l.split("\t") for l in results["q2"])])
-    db.insert("q3_hourly_errors", [base + (p[0], int(p[1]), int(p[2]), int(p[3]),
-                                           float(p[4]), int(p[5]))
-                                   for p in (l.split("\t") for l in results["q3"])])
-    db.commit()
+
+    from etl_db import connect
+    conn = connect()
+    cur = conn.cursor()
+    exe = now_utc()
+    cur.execute("INSERT INTO etl_run (run_id,pipeline,batch_size,input_files,started_at,total_records,"
+                "valid_records,malformed_records,num_batches,avg_batch_size,status) "
+                "VALUES (%s,'mapreduce',%s,%s,%s,%s,%s,%s,%s,%s,'running')",
+                (run_id, a.batch_size, [os.path.basename(i) for i in a.input], started,
+                 total, total - malformed, malformed, nonempty, round(avg, 3)))
+    # per-batch: MapReduce processes all batches inside one job, so per-batch time is not
+    # measured separately; the batch row carries the whole parse window and its share.
+    share = (time.time() - t0) / nonempty
+    cur.executemany("INSERT INTO etl_batch VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                    [(run_id, b, rec[b], rec[b] - mal.get(b, 0), mal.get(b, 0),
+                      b_start, b_end, round(share, 3)) for b in sorted(rec) if rec[b] > 0])
+    base = (run_id, "mapreduce", last_batch)
+    cur.executemany("INSERT INTO q1_daily_traffic VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                    [base + (qtime["q1"][1], d, int(s_), int(c), int(b)) for d, s_, c, b in q1])
+    cur.executemany("INSERT INTO q2_top_resources VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    [base + (qtime["q2"][1], i + 1, r[0], int(r[1]), int(r[2]), int(r[3]))
+                     for i, r in enumerate(q2)])
+    cur.executemany("INSERT INTO q3_hourly_errors VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    [base + (qtime["q3"][1], r[0], int(r[1]), int(r[2]), int(r[3]),
+                             float(r[4]), int(r[5])) for r in q3])
+    rows = {"q1_daily_traffic": len(q1), "q2_top_resources": len(q2), "q3_hourly_errors": len(q3)}
+    qn = {"q1": "q1_daily_traffic", "q2": "q2_top_resources", "q3": "q3_hourly_errors"}
+    cur.executemany("INSERT INTO query_execution VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                    [(run_id, qn[q], "mapreduce", last_batch, qtime[q][1],
+                      round(qtime[q][0], 3), rows[qn[q]]) for q in QUERIES])
     runtime = time.time() - t0               # ---- runtime ends: results written
-    db.execute("UPDATE runs SET runtime_sec=? WHERE run_id=?", (runtime, run_id))
-    db.commit()
+    cur.execute("UPDATE etl_run SET finished_at=%s, runtime_seconds=%s, status='succeeded' WHERE run_id=%s",
+                (now_utc(), round(runtime, 3), run_id))
+    conn.commit()                            # one transaction: all or nothing
     print("DONE run_id=%s runtime=%.2fs records=%d malformed=%d batches=%d"
           % (run_id, runtime, total, malformed, nonempty))
-    print("Report: python3 report.py --db %s --run-id %s" % (a.db, run_id))
+    print("Report: python3 report.py --run-id %s" % run_id)
 
 
 if __name__ == "__main__":

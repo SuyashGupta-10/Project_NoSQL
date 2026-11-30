@@ -73,7 +73,7 @@ def mapper(q):
             print("T\t1")
             print("B|%d\t1" % bid)
             if r is None:
-                print("M\t1")
+                print("M|%d\t1" % bid)
                 continue
             print("D|%s|%d\t%d" % (r["log_date"], r["status"], r["bytes"]))
         elif r is None:
