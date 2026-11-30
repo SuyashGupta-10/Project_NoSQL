@@ -147,11 +147,12 @@ class PigPipeline(Pipeline):
                 f"and HDFS out of safe mode?): {p.stderr.decode(errors='replace')[-500:]}"
             )
         # (b) Pig binary present in the container
-        p2 = self._exec(["which", "pig"], check=False)
+        # NB: the image has no `which`; use the shell builtin `command -v`.
+        p2 = self._exec(["bash", "-c", "command -v pig"], check=False)
         if p2.returncode != 0:
             raise PipelineUnavailable(
                 "Apache Pig is not installed in the namenode container. "
-                "Run:  powershell -ExecutionPolicy Bypass -File pig/install_pig.ps1"
+                "Rebuild it with:  docker compose build namenode && docker compose up -d"
             )
         # (c) Pig scripts directory is mounted in the container
         p3 = self._exec(["ls", _PIG_SCRIPTS_IN_CONTAINER], check=False)

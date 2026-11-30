@@ -10,6 +10,9 @@
 # Start:  docker compose up -d
 # Stop:   docker compose down          (add -v to also wipe the database volumes)
 
+# fixed project name: containers/volumes are the same whatever folder the repo is cloned into
+name: nasa-log-etl
+
 services:
   postgres:
     image: postgres:16
@@ -39,7 +42,9 @@ services:
     command: ["mongod", "--wiredTigerCacheSizeGB", "2"]
 
   namenode:
-    image: apache/hadoop:3
+    # apache/hadoop:3 + Apache Pig (hadoop/Dockerfile); also the client for MapReduce and Pig jobs
+    build: ./hadoop
+    image: logetl-hadoop-pig:3.3.6-0.17.0
     container_name: logetl-namenode
     hostname: namenode
     command: ["hdfs", "namenode"]
@@ -51,6 +56,8 @@ services:
     volumes:
       # compiled MapReduce jar (built by mapreduce/build.ps1) is visible inside the cluster at /jobs
       - ./mapreduce/build:/jobs
+      # Pig Latin scripts of the pig pipeline
+      - ./pig/scripts:/pig/scripts:ro
 
   datanode:
     image: apache/hadoop:3
