@@ -8,11 +8,14 @@ PG_DSN = os.environ.get("LOGETL_PG_DSN", "postgresql://logetl:logetl@localhost:5
 MONGO_URI = os.environ.get("LOGETL_MONGO_URI", "mongodb://localhost:27017")
 MONGO_DB = os.environ.get("LOGETL_MONGO_DB", "logetl")
 
-# The Hadoop client commands (hdfs / hadoop jar) are executed inside this container.
+# Hadoop client commands (hdfs / pig) are executed inside this container.
 HADOOP_CLIENT_CONTAINER = os.environ.get("LOGETL_HADOOP_CONTAINER", "logetl-namenode")
-MR_JAR_LOCAL = PROJECT_ROOT / "mapreduce" / "build" / "logetl-mr.jar"
-MR_JAR_IN_CONTAINER = "/jobs/logetl-mr.jar"
 HDFS_ROOT = "/etl"
+
+# Hive: beeline runs inside the HiveServer2 container, the .hql scripts (hive/hql) are mounted there.
+HIVE_CONTAINER = os.environ.get("LOGETL_HIVE_CONTAINER", "logetl-hive")
+HIVE_JDBC_URL = os.environ.get("LOGETL_HIVE_JDBC_URL", "jdbc:hive2://localhost:10000/default")
+HIVE_HQL_DIR_IN_CONTAINER = "/opt/logetl/hql"
 
 DEFAULT_INPUTS = [
     PROJECT_ROOT / "data" / "NASA_access_log_Jul95",

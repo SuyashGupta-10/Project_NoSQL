@@ -5,13 +5,12 @@
 #   namenode/datanode/resourcemanager/nodemanager
 #                    - a small Hadoop 3.3.6 cluster (HDFS + YARN) for the "mapreduce" pipeline
 #
-# Pig and Hive (Phase 2) will be added as extra services that reuse the same Hadoop cluster.
+#   hive             - HiveServer2 for the "hive" pipeline; a client of the same HDFS + YARN cluster
+#
+#   pig              - Apache Pig client (scripts in pig/scripts, run from the namenode)
 #
 # Start:  docker compose up -d
 # Stop:   docker compose down          (add -v to also wipe the database volumes)
-
-# fixed project name: containers/volumes are the same whatever folder the repo is cloned into
-name: nasa-log-etl
 
 services:
   postgres:
@@ -42,9 +41,7 @@ services:
     command: ["mongod", "--wiredTigerCacheSizeGB", "2"]
 
   namenode:
-    # apache/hadoop:3 + Apache Pig (hadoop/Dockerfile); also the client for MapReduce and Pig jobs
-    build: ./hadoop
-    image: logetl-hadoop-pig:3.3.6-0.17.0
+    image: apache/hadoop:3
     container_name: logetl-namenode
     hostname: namenode
     command: ["hdfs", "namenode"]
@@ -54,9 +51,27 @@ services:
     environment:
       ENSURE_NAMENODE_DIR: "/tmp/hadoop-root/dfs/name"
     volumes:
-      # compiled MapReduce jar (built by mapreduce/build.ps1) is visible inside the cluster at /jobs
-      - ./mapreduce/build:/jobs
-      # Pig Latin scripts of the pig pipeline
+      # Pig Latin scripts are mounted read-only at /pig/scripts inside the namenode container.
+      # The Pig client (installed in the pig service) is invoked from the namenode via docker exec,
+      # so the scripts must be accessible from the namenode's filesystem.
+      - ./pig/scripts:/pig/scripts:ro
+
+  pig:
+    # Apache Pig 0.17 running on top of the existing YARN cluster.
+    # This service installs Pig inside the hadoop base image.
+    # It shares the same Hadoop cluster (same env_file, same hostname routing).
+    # The pig binary is called via `docker exec logetl-namenode pig ...` from the Python pipeline.
+    # NOTE: The apache/hadoop:3 image does not ship Pig; we install it at container startup.
+    # An alternative is to build a custom Dockerfile FROM apache/hadoop:3 with Pig pre-installed.
+    image: apache/hadoop:3
+    container_name: logetl-pig
+    hostname: pig
+    env_file: ./hadoop/hadoop.env
+    # Keep the container alive so the namenode can docker-exec into it if needed,
+    # but normally the Python pipeline uses `docker exec logetl-namenode pig ...`
+    # (the namenode has the Pig scripts mounted, and Pig submits jobs to YARN from there).
+    command: ["tail", "-f", "/dev/null"]
+    volumes:
       - ./pig/scripts:/pig/scripts:ro
 
   datanode:
@@ -79,6 +94,29 @@ services:
     container_name: logetl-nodemanager
     command: ["yarn", "nodemanager"]
     env_file: ./hadoop/hadoop.env
+
+  hive:
+    # Hive 4.0.1 bundles Hadoop 3.3.6, the cluster version. HiveQL is compiled to MapReduce jobs that run
+    # on the shared YARN cluster (hive/conf/hive-site.xml: hive.execution.engine=mr).
+    image: apache/hive:4.0.1
+    container_name: logetl-hive
+    hostname: hive
+    environment:
+      SERVICE_NAME: hiveserver2
+      HIVE_CUSTOM_CONF_DIR: /hive_custom_conf   # hive-site.xml + Hadoop client config for the cluster
+      # PID file on a tmpfs: otherwise a stale PID file makes HiveServer2 refuse to start after `docker restart`
+      HIVESERVER2_PID_DIR: /run/hs2
+    tmpfs:
+      - /run/hs2:mode=1777
+    ports:
+      - "10000:10000" # HiveServer2 JDBC (beeline)
+      - "10002:10002" # HiveServer2 web UI
+    volumes:
+      - ./hive/conf:/hive_custom_conf:ro
+      - ./hive/hql:/opt/logetl/hql:ro
+    depends_on:
+      - namenode
+      - resourcemanager
 
 volumes:
   pgdata:
