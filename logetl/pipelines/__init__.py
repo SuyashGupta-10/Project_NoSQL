@@ -9,7 +9,7 @@ class _StandaloneMapReduce(Pipeline):
         raise PipelineUnavailable(
             "The MapReduce pipeline runs with its own runner (Hadoop Streaming):\n"
             "  python mapreduce/run_etl.py --pipeline mapreduce --input data/NASA_access_log_Jul95 "
-            "data/NASA_access_log_Aug95 --batch-size 500000 --mode hadoop --db mysql\n"
+            "data/NASA_access_log_Aug95 --batch-size 500000 --mode hadoop --db postgres\n"
             "See mapreduce/README.md.")
 
     def begin_run(self, run_id):

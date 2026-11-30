@@ -67,7 +67,7 @@ python -m logetl run --pipeline hive --batch-size 500000
 MapReduce has its own runner (see [mapreduce/README.md](mapreduce/README.md)):
 
 ```bash
-python mapreduce/run_etl.py --pipeline mapreduce --input data/NASA_access_log_Jul95 data/NASA_access_log_Aug95 --batch-size 500000 --mode hadoop --db mysql
+python mapreduce/run_etl.py --pipeline mapreduce --input data/NASA_access_log_Jul95 data/NASA_access_log_Aug95 --batch-size 500000 --mode hadoop --db postgres
 ```
 
 Re-print a stored report (reads only from PostgreSQL), list runs, or compare two runs row by row:

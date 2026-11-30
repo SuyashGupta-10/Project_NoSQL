@@ -5,7 +5,7 @@ Builds deliverables/Report.pdf (the compact Phase 2 report) with reportlab + mat
 
 Every number in this report comes from a pipeline owner's own run:
   MongoDB   - Suyash Gupta,      stored run mongodb-20261117-105053-8deb (sample_outputs/)
-  MapReduce - Melvin Infant A,   docs/findings/mapreduce_full_run_output.txt
+  MapReduce - Melvin Infant A,   mapreduce/mapreduce_report.txt (+ PostgreSQL dump mapreduce/mapreduce_run.sql)
   Hive      - Vishal Sriram,     docs/hive_report/hive_report.pdf
   Pig       - Pushkar Yadav,     pig/ (implementation as delivered; no measured run was submitted)
 Edit the data blocks below and re-run to regenerate.
@@ -108,7 +108,7 @@ def figure_architecture():
         arrow(38, 36, x + 10, 29)
         arrow(x + 10, 17, 50, 11)
     ax.text(62, 32.5, "one pipeline per run", ha="left", fontsize=6.5, style="italic", color="#5b3f99")
-    box(18, 1, 52, 10, "PostgreSQL / MySQL\nrun + batch + query metadata\nq1_daily_traffic, q2_top_resources, q3_hourly_errors",
+    box(18, 1, 52, 10, "PostgreSQL\nrun + batch + query metadata\nq1_daily_traffic, q2_top_resources, q3_hourly_errors",
         fc="#e8f1fb", ec="#1f5fa8", fs=6.8)
     box(76, 1, 22, 10, "report module\n(reads only the DB)", fc="#eef7ee", ec="#2e7d32", fs=7)
     arrow(70, 6, 76, 6)
@@ -251,8 +251,8 @@ def build():
                      ["q2_top_resources", "run_id, rank", "resource_path, request_count, total_bytes, distinct_host_count"],
                      ["q3_hourly_errors", "run_id, log_date, log_hour", "error_request_count, total_request_count, error_rate, distinct_error_hosts"]],
                     [3.4 * cm, 4.3 * cm, 9.7 * cm]),
-              p("The MapReduce runner writes the same three result tables plus <i>runs</i> and <i>batches</i> to "
-                "MySQL or SQLite (<font face='Courier'>mapreduce/etl_db.py</font>).", SMALL)]
+              p("The MapReduce runner loads the same schema in PostgreSQL through its own loader "
+                "(<font face='Courier'>mapreduce/etl_db.py</font>).", SMALL)]
 
     # ---------------- 6 pipelines ----------------
     story += [PageBreak(), p("6. Pipeline implementations and findings", H1)]
@@ -281,16 +281,18 @@ def build():
                 "that copy the spec regexes verbatim. The runner (<font face='Courier'>run_etl.py</font>) cuts "
                 "the input into batch files of N records, uploads them to HDFS and runs one streaming job per "
                 "query over all batch files; a local mode simulates map | sort | reduce without Hadoop. Results "
-                "and metadata are loaded into MySQL or SQLite by <font face='Courier'>etl_db.py</font>, and "
-                "<font face='Courier'>report.py</font> prints them."),
+                "and run / batch / query metadata are loaded into PostgreSQL with the team schema by "
+                "<font face='Courier'>etl_db.py</font>, and <font face='Courier'>report.py</font> prints them."),
               table([["Result (full dataset, batch size 500,000, Melvin's machine)", "Value"],
-                     ["Records / malformed / batches", "3,461,613 / 1 / 7 (average 494,516.14)"],
-                     ["Result rows Q1 / Q2 / Q3", "295 / 20 / 1,369; top-20 identical to MongoDB (e.g. /images/NASA-logosmall.gif 208,798 requests, 81,518 hosts)"],
-                     ["Total runtime", "<b>133.88 s</b>"],
+                     ["Records / well-formed / malformed", "3,461,613 / 3,461,612 / 1 (in batch 4)"],
+                     ["Batches / average batch size", "7 / 494,516.143"],
+                     ["Q1 / Q2 / Q3", "53.6 s (295 rows) / 38.2 s (20 rows) / 33.7 s (1,369 rows); top-20 identical to MongoDB "
+                      "(e.g. /images/NASA-logosmall.gif 208,798 requests, 81,518 hosts)"],
+                     ["Total runtime", "<b>132.8 s</b> (run mapreduce-20261130-100132-cb7a)"],
                      ["Jobs", "one streaming job per query, 7 map tasks (one per batch file) and 1 reducer each"]],
                     [7.4 * cm, 10 * cm]),
-              p("Source: <font face='Courier'>docs/findings/mapreduce_full_run_output.txt</font>. The submitted "
-                "full run printed its results without a database load (\"RESULTS (no DB)\").", SMALL)]
+              p("Sources: <font face='Courier'>mapreduce/mapreduce_report.txt</font> and the PostgreSQL dump of "
+                "the run, <font face='Courier'>mapreduce/mapreduce_run.sql</font>.", SMALL)]
 
     story += [p("6.3 Pig - Pushkar Yadav", H2),
               p("Per batch, the raw batch is streamed to HDFS and <font face='Courier'>parse.pig</font> runs on "
@@ -326,7 +328,7 @@ def build():
                 "machine."),
               table([["", "MongoDB", "MapReduce", "Pig", "Hive"],
                      ["Owner / machine", "Suyash", "Melvin", "Pushkar", "Vishal"],
-                     ["Runtime (full data, batch 500k)", "242.8 s", "133.9 s", "not reported", "422.7 s (MongoDB there: 134.8 s)"],
+                     ["Runtime (full data, batch 500k)", "242.8 s", "132.8 s", "not reported", "422.7 s (MongoDB there: 134.8 s)"],
                      ["Correctness", "1 malformed; 295 / 20 / 1,369 rows", "1 malformed; 295 / 20 / 1,369 rows; top-20 matches", "not reported",
                       "1 malformed; EQUIVALENT to MongoDB on all three queries"],
                      ["Implementation style", "declarative aggregation stages in one database",
