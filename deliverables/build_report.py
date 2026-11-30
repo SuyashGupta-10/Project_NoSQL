@@ -7,7 +7,7 @@ Every number in this report comes from a pipeline owner's own run:
   MongoDB   - Suyash Gupta,      stored run mongodb-20261117-105053-8deb (sample_outputs/)
   MapReduce - Melvin Infant A,   mapreduce/mapreduce_report.txt (+ PostgreSQL dump mapreduce/mapreduce_run.sql)
   Hive      - Vishal Sriram,     docs/hive_report/hive_report.pdf
-  Pig       - Pushkar Yadav,     pig/ (implementation as delivered; no measured run was submitted)
+  Pig       - Pushkar Yadav,     pig/ (final implementation; no measured run was submitted)
 Edit the data blocks below and re-run to regenerate.
 """
 from pathlib import Path
@@ -232,7 +232,7 @@ def build():
                       "$group {date,hour,host} then $group {date,hour}; $divide"],
                      ["MapReduce", "streaming mapper key date/status, reducer sums", "mapper key path, reducer counts and keeps top 20",
                       "mapper key date/hour, reducer counts + error-host set"],
-                     ["Pig", "GROUP BY (log_date, status_code); SUM", "GROUP (path, host) then GROUP path; ORDER; LIMIT 20; RANK",
+                     ["Pig", "GROUP BY (log_date, status_code); SUM", "GROUP (path, host) then GROUP path; COUNT_STAR; ORDER; LIMIT 20",
                       "GROUP (date, hour, host) then GROUP (date, hour); nested FILTER for error hosts"],
                      ["Hive", "GROUP BY on ORC parsed_logs", "two-level GROUP BY; ORDER BY; LIMIT 20",
                       "GROUP BY with conditional counts"]],
@@ -297,12 +297,15 @@ def build():
     story += [p("6.3 Pig - Pushkar Yadav", H2),
               p("Per batch, the raw batch is streamed to HDFS and <font face='Courier'>parse.pig</font> runs on "
                 "YARN (<font face='Courier'>pig -x mapreduce</font>): REGEX_EXTRACT_ALL with the spec LINE_REGEX, "
-                "REGEX_EXTRACT for method / path / protocol, month mapping with chained conditionals, '-' to 0, "
-                "and V / M tagged output for valid and malformed records. The regexes are passed through a Pig "
-                "parameter file to avoid shell quoting. Three query scripts read all parsed batches: Q1 GROUP / "
-                "SUM; Q2 a two-level GROUP (path, host) then path, ORDER BY count DESC, path ASC, LIMIT 20, RANK; "
-                "Q3 a two-level GROUP with a nested FILTER for error hosts. Pig 0.17 is installed into the "
-                "namenode container by <font face='Courier'>pig/install_pig.ps1</font>."),
+                "REGEX_EXTRACT for method / path / protocol, a CASE expression for the month, '-' to 0, "
+                "and V / M tagged output for valid and malformed records. The regexes reach Pig through a "
+                "parameter file; every backslash is written four times because both the parameter-file reader "
+                "and Pig Latin's string-literal parser remove one level of escaping. Three query scripts read "
+                "all parsed batches: Q1 GROUP / SUM; Q2 a two-level GROUP (path, host) then path with COUNT_STAR "
+                "for distinct hosts, ORDER BY count DESC, path ASC, LIMIT 20; Q3 a two-level GROUP with a nested "
+                "FILTER and COUNT_STAR for error hosts. Pig 0.17 is installed into the namenode container by "
+                "<font face='Courier'>pig/install_pig.ps1</font>; the adapter also starts the MapReduce "
+                "JobHistoryServer that the Pig client queries for job status."),
               p("No measured run was included in the Pig submission, so Pig has no runtime or result figures "
                 "in this report.", SMALL)]
 
@@ -335,7 +338,7 @@ def build():
                       "explicit map and reduce functions, keys chosen by hand", "dataflow script (LOAD / GROUP / FOREACH / STORE)",
                       "SQL (HiveQL) over partitioned ORC tables"],
                      ["Difficulty", "low-medium: regex and type conversion in pipeline stages",
-                      "medium: shuffle keys, sorting and top-N in a single reducer", "medium: no CASE, 2-argument CONCAT, literal escaping",
+                      "medium: shuffle keys, sorting and top-N in a single reducer", "medium: 2-argument CONCAT nesting, double regex escaping (param file + literal)",
                       "medium: SerDe / encoding settings, regex escaping, metastore and server setup"],
                      ["Batching behaviour", "cheap per batch (~22 s per 500k records)", "batches become input splits of each query job",
                       "one YARN job chain per batch", "~28 s fixed cost per statement dominates small batches"],
