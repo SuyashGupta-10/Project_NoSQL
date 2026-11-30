@@ -1,10 +1,7 @@
-"""Placeholders for the Phase 2 pipelines so the interface already lists all four choices."""
+"""Placeholder for the Phase 2 Hive pipeline (Pig is now implemented in pig.py)."""
 from .base import Pipeline, PipelineUnavailable
 
 PLAN = {
-    "pig": "Phase 2: Pig Latin script per batch (REGEX_EXTRACT_ALL with spec.LINE_REGEX) "
-           "storing parsed batches on HDFS, then GROUP/COUNT/DISTINCT scripts for Q1-Q3, "
-           "running on the same YARN cluster.",
     "hive": "Phase 2: external table over each raw batch (RegexSerDe / regexp_extract with "
             "spec.LINE_REGEX), INSERT INTO a parsed table partitioned by batch_id, then "
             "HiveQL GROUP BY queries for Q1-Q3 on the same Hadoop cluster.",

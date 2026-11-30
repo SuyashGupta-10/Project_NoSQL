@@ -9,12 +9,15 @@ def get_pipeline(name: str) -> Pipeline:
     if name == "mapreduce":
         from .mapreduce import MapReducePipeline
         return MapReducePipeline()
-    if name in ("pig", "hive"):
+    if name == "pig":
+        from .pig import PigPipeline
+        return PigPipeline()
+    if name == "hive":
         from .planned import PlannedPipeline
         return PlannedPipeline(name)
     raise ValueError(f"unknown pipeline {name!r}")
 
 
-IMPLEMENTED = {"mongodb", "mapreduce"}
+IMPLEMENTED = {"mongodb", "mapreduce", "pig"}
 
 __all__ = ["Pipeline", "PipelineUnavailable", "BatchResult", "get_pipeline", "IMPLEMENTED"]
