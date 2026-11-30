@@ -21,7 +21,7 @@ and batch statistics, and a report module prints them.
 [DAS839_NoSQL_Final_Submission](https://iiitbac-my.sharepoint.com/:f:/r/personal/suyash_gupta_iiitb_ac_in/Documents/DAS839_NoSQL_Final_Submission?d=w392b5c63e1334bffb12f7483ad5a988c&csf=1&web=1&e=cdsuRD)
 
 **Submission:** [deliverables/](deliverables/), which holds the compact report
-([Report.pdf](deliverables/Report.pdf)), sample outputs, the video guide, and a map of every required item.
+([Report.pdf](deliverables/Report.pdf)), sample outputs, and a map of every required item.
 
 ## Prerequisites
 
